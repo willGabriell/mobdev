@@ -141,3 +141,14 @@ func (c *Client) Wait(ctx context.Context, q store.Query, timeout time.Duration)
 func (c *Client) Shutdown(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/shutdown", nil, nil, nil)
 }
+
+// LastError chama GET /events/last-error.
+func (c *Client) LastError(ctx context.Context, deviceID string) (LastError, error) {
+	v := url.Values{}
+	if deviceID != "" {
+		v.Set("device", deviceID)
+	}
+	var le LastError
+	err := c.do(ctx, http.MethodGet, "/events/last-error", v, nil, &le)
+	return le, err
+}

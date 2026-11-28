@@ -77,14 +77,14 @@ func (a *app) rootCmd() *cobra.Command {
 	}
 	root.PersistentFlags().BoolVar(&a.json, "json", false, "saída em JSON")
 
-	for _, name := range []string{"logs", "devices", "eval", "reload", "mcp"} {
+	for _, name := range []string{"eval", "reload", "mcp"} {
 		root.AddCommand(&cobra.Command{
 			Use:   name,
 			Short: name + " (não implementado)",
 			RunE:  func(*cobra.Command, []string) error { return errNotImplemented },
 		})
 	}
-	root.AddCommand(a.startCmd(), a.stopCmd(), a.statusCmd(), a.versionCmd(), a.devServeCmd())
+	root.AddCommand(a.startCmd(), a.stopCmd(), a.statusCmd(), a.logsCmd(), a.devicesCmd(), a.versionCmd(), a.devServeCmd())
 	return root
 }
 

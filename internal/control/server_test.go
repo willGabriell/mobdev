@@ -100,3 +100,27 @@ func TestLongPollReturnsEarly(t *testing.T) {
 		t.Fatalf("timeout: %+v %v", page, err)
 	}
 }
+
+func TestLastError(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	le, err := e.cli.LastError(ctx, "")
+	if err != nil || le.Event != nil {
+		t.Fatalf("vazio: %+v %v", le, err)
+	}
+	for i := 0; i < 15; i++ {
+		e.hub.Publish(store.Event{DeviceID: "d_a", Type: "console", Level: "log", Message: "ctx"})
+	}
+	e.hub.Publish(store.Event{DeviceID: "d_b", Type: "console", Level: "log", Message: "outro aparelho"})
+	e.hub.Publish(store.Event{DeviceID: "d_a", Type: "error", Level: "error", Message: "boom", Stack: "at x"})
+	e.hub.Publish(store.Event{DeviceID: "d_a", Type: "console", Level: "log", Message: "depois"})
+	le, err = e.cli.LastError(ctx, "")
+	if err != nil || le.Event == nil || le.Event.Message != "boom" || len(le.Context) != 10 {
+		t.Fatalf("got %+v %v", le, err)
+	}
+	for _, c := range le.Context {
+		if c.DeviceID != "d_a" || c.Seq >= le.Event.Seq {
+			t.Fatalf("contexto inválido: %+v", c)
+		}
+	}
+}

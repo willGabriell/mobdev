@@ -58,6 +58,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /events", s.events)
 	mux.HandleFunc("GET /events/wait", s.wait)
+	mux.HandleFunc("GET /events/last-error", s.lastError)
 	mux.HandleFunc("POST /shutdown", func(w http.ResponseWriter, r *http.Request) {
 		if s.Shutdown == nil {
 			writeError(w, http.StatusNotImplemented, "shutdown indisponível")
@@ -188,4 +189,24 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeError(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+// LastError é a resposta de GET /events/last-error.
+type LastError struct {
+	Event   *store.Event  `json:"event"`
+	Context []store.Event `json:"context"`
+}
+
+// FindLastError devolve o último evento de nível error e os 10 eventos anteriores do mesmo aparelho.
+func FindLastError(st *store.Store, deviceID string) LastError {
+	errs := st.Tail(store.Query{Levels: []string{"error"}, DeviceID: deviceID}, 1)
+	if len(errs) == 0 {
+		return LastError{Context: []store.Event{}}
+	}
+	e := errs[0]
+	return LastError{Event: &e, Context: st.Tail(store.Query{Before: e.Seq, DeviceID: e.DeviceID}, 10)}
+}
+
+func (s *Server) lastError(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, FindLastError(s.Store, r.URL.Query().Get("device")))
 }
