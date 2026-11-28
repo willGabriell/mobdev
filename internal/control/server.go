@@ -20,12 +20,13 @@ const MaxWait = 60 * time.Second
 
 // Status é a resposta de GET /status.
 type Status struct {
-	StartedAt        time.Time `json:"startedAt"`
-	UptimeSeconds    int64     `json:"uptimeSeconds"`
-	DevicesConnected int       `json:"devicesConnected"`
-	DevicesTotal     int       `json:"devicesTotal"`
-	TotalEvents      int       `json:"totalEvents"`
-	LastSeq          int64     `json:"lastSeq"`
+	StartedAt        time.Time        `json:"startedAt"`
+	UptimeSeconds    int64            `json:"uptimeSeconds"`
+	DevicesConnected int              `json:"devicesConnected"`
+	DevicesTotal     int              `json:"devicesTotal"`
+	TotalEvents      int              `json:"totalEvents"`
+	LastSeq          int64            `json:"lastSeq"`
+	Diagnostics      []hub.Diagnostic `json:"diagnostics"`
 }
 
 // EventsPage é a resposta de GET /events e /events/wait.
@@ -55,6 +56,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /status", s.status)
 	mux.HandleFunc("GET /devices", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.Hub.Devices())
+	})
+	mux.HandleFunc("GET /diagnostics", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"diagnostics": s.Hub.Diagnostics()})
 	})
 	mux.HandleFunc("GET /events", s.events)
 	mux.HandleFunc("GET /events/wait", s.wait)
@@ -96,6 +100,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		DevicesTotal:     len(devs),
 		TotalEvents:      s.Store.Count(),
 		LastSeq:          s.Store.LastSeq(),
+		Diagnostics:      s.Hub.Diagnostics(),
 	})
 }
 

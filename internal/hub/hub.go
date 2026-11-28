@@ -55,6 +55,7 @@ type Hub struct {
 	seq     int64
 	devices map[string]*device
 	subs    map[chan store.Event]struct{}
+	diags   map[string]*Diagnostic
 }
 
 // New cria um hub. sink (opcional) recebe cada evento em ordem, de forma síncrona.
@@ -64,6 +65,7 @@ func New(deviceKey string, sink func(store.Event)) *Hub {
 		sink:    sink,
 		devices: map[string]*device{},
 		subs:    map[chan store.Event]struct{}{},
+		diags:   map[string]*Diagnostic{},
 	}
 }
 
@@ -196,7 +198,7 @@ func (h *Hub) handleMessage(id string, data []byte) {
 	if in.Ts != "" {
 		extra["clientTs"] = in.Ts
 	}
-	h.Publish(store.Event{
+	h.diagnose(h.Publish(store.Event{
 		DeviceID: id,
 		Type:     in.Type,
 		Level:    in.Level,
@@ -205,7 +207,7 @@ func (h *Hub) handleMessage(id string, data []byte) {
 		Stack:    in.Stack,
 		PageURL:  in.PageURL,
 		Extra:    extra,
-	})
+	}))
 }
 
 // Publish atribui seq e ts ao evento, atualiza o aparelho e distribui. Devolve o evento final.

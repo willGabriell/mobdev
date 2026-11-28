@@ -84,7 +84,7 @@ func (a *app) rootCmd() *cobra.Command {
 			RunE:  func(*cobra.Command, []string) error { return errNotImplemented },
 		})
 	}
-	root.AddCommand(a.startCmd(), a.stopCmd(), a.statusCmd(), a.logsCmd(), a.devicesCmd(), a.versionCmd(), a.devServeCmd())
+	root.AddCommand(a.startCmd(), a.stopCmd(), a.statusCmd(), a.logsCmd(), a.devicesCmd(), a.doctorCmd(), a.versionCmd(), a.devServeCmd())
 	return root
 }
 

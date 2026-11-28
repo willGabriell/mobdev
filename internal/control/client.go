@@ -152,3 +152,12 @@ func (c *Client) LastError(ctx context.Context, deviceID string) (LastError, err
 	err := c.do(ctx, http.MethodGet, "/events/last-error", v, nil, &le)
 	return le, err
 }
+
+// Diagnostics chama GET /diagnostics.
+func (c *Client) Diagnostics(ctx context.Context) ([]hub.Diagnostic, error) {
+	var out struct {
+		Diagnostics []hub.Diagnostic `json:"diagnostics"`
+	}
+	err := c.do(ctx, http.MethodGet, "/diagnostics", nil, nil, &out)
+	return out.Diagnostics, err
+}

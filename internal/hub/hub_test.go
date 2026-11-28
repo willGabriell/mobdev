@@ -112,3 +112,32 @@ func TestShortName(t *testing.T) {
 		}
 	}
 }
+
+func TestDiagnostics(t *testing.T) {
+	h, s := newHub(t)
+	ch, cancel := h.Subscribe()
+	defer cancel()
+	c, _, err := dial(t, s, "KEY", "d_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	send := func(m string) { c.Write(ctx, websocket.MessageText, []byte(m)) }
+	send(`{"type":"hello","pageUrl":"http://192.168.0.12:8787/","extra":{"userAgent":"x","isSecureContext":false}}`)
+	send(`{"type":"hello","pageUrl":"http://192.168.0.12:8787/","extra":{"userAgent":"x","isSecureContext":false}}`) // não duplica
+	send(`{"type":"network","level":"error","pageUrl":"https://a.trycloudflare.com/","extra":{"url":"http://api.exemplo.com/x"}}`)
+	send(`{"type":"console","level":"error","message":"[vite] failed to connect to websocket."}`)
+
+	var codes []string
+	for len(codes) < 3 {
+		if e := next(t, ch); e.Type == "diagnostic" {
+			codes = append(codes, e.Extra["code"].(string))
+		}
+	}
+	if codes[0] != "insecure_context" || codes[1] != "mixed_content" || codes[2] != "hmr_failed" {
+		t.Fatalf("codes %v", codes)
+	}
+	if d := h.Diagnostics(); len(d) != 3 || d[0].Code != "insecure_context" || d[0].Seq == 0 || d[0].Hint == "" {
+		t.Fatalf("diagnostics %+v", d)
+	}
+}
