@@ -38,6 +38,8 @@ type startOpts struct {
 	sessionID    string
 	noColor      bool
 	tunnel       bool
+	tunnelName   string
+	hostname     string
 }
 
 // startResult é a saída do start (texto e --json).
@@ -61,16 +63,27 @@ func resultOf(s *session.Session, reused bool) startResult {
 func (a *app) startCmd() *cobra.Command {
 	var o startOpts
 	cmd := &cobra.Command{
-		Use:   "start <porta-alvo>",
+		Use:   "start [porta-alvo]",
 		Short: "Sobe o proxy na frente do dev server e começa a capturar",
-		Args:  cobra.ExactArgs(1),
+		Long:  "Sobe o proxy na frente do dev server. Sem porta, usa a do mobdev.yaml do diretório atual.",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			p, err := strconv.Atoi(args[0])
-			if err != nil || p <= 0 || p > 65535 {
-				return fmt.Errorf("porta inválida: %q", args[0])
+			if !o.daemon {
+				if err := applyConfig(cmd, &o, configFile); err != nil {
+					return err
+				}
 			}
-			o.targetPort = p
-			o.proxyPortSet = cmd.Flags().Changed("proxy-port")
+			if len(args) == 1 {
+				p, err := strconv.Atoi(args[0])
+				if err != nil || p <= 0 || p > 65535 {
+					return fmt.Errorf("porta inválida: %q", args[0])
+				}
+				o.targetPort = p
+			}
+			if o.targetPort == 0 {
+				return errors.New("informe a porta do dev server (ou `port` no mobdev.yaml)")
+			}
+			o.proxyPortSet = o.proxyPortSet || cmd.Flags().Changed("proxy-port")
 
 			if o.daemon {
 				ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -95,6 +108,8 @@ func (a *app) startCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&o.foreground, "foreground", false, "roda em primeiro plano imprimindo os logs")
 	cmd.Flags().BoolVar(&o.noColor, "no-color", false, "desliga as cores")
 	cmd.Flags().BoolVar(&o.tunnel, "tunnel", false, "abre um túnel HTTPS com o cloudflared")
+	cmd.Flags().StringVar(&o.tunnelName, "tunnel-name", "", "usa um túnel nomeado já criado (cloudflared tunnel run)")
+	cmd.Flags().StringVar(&o.hostname, "hostname", "", "hostname fixo do túnel nomeado, ex.: dev.seudominio.com")
 	cmd.Flags().BoolVar(&o.daemon, "daemon", false, "uso interno")
 	cmd.Flags().StringVar(&o.sessionID, "session-id", "", "uso interno")
 	_ = cmd.Flags().MarkHidden("daemon")
@@ -110,6 +125,9 @@ func daemonArgs(o startOpts) []string {
 	}
 	if o.tunnel {
 		args = append(args, "--tunnel")
+	}
+	if o.tunnelName != "" {
+		args = append(args, "--tunnel-name", o.tunnelName, "--hostname", o.hostname)
 	}
 	return args
 }
@@ -247,7 +265,7 @@ func (a *app) runSession(ctx context.Context, o startOpts) error {
 		LocalURLs: urls, ControlPort: cln.Addr().(*net.TCPAddr).Port, ControlToken: token,
 		DeviceKey: key, StartedAt: started, EventsPath: eventsPath,
 	}
-	if o.tunnel {
+	if o.tunnel || o.tunnelName != "" {
 		if err := a.startTunnel(ctx, o, sess, h); err != nil {
 			return err
 		}
@@ -296,7 +314,12 @@ func (a *app) startTunnel(ctx context.Context, o startOpts, sess *session.Sessio
 	if o.daemon {
 		logw = a.stderr
 	}
-	topts := tunnel.Options{LocalURL: fmt.Sprintf("http://localhost:%d", sess.ProxyPort), Log: logw}
+	topts := tunnel.Options{
+		LocalURL: fmt.Sprintf("http://localhost:%d", sess.ProxyPort),
+		Name:     o.tunnelName,
+		Hostname: o.hostname,
+		Log:      logw,
+	}
 	tn, err := tunnel.Start(ctx, topts)
 	if err != nil {
 		return err
