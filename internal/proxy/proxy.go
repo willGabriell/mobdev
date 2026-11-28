@@ -31,6 +31,11 @@ func New(target *url.URL, opts Options) http.Handler {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target) // também troca o Host para o do alvo
 			pr.Out.Header.Del("Accept-Encoding")
+			// HTML em cache tem a deviceKey de uma sessão antiga: força o alvo a mandar o HTML de novo.
+			if strings.Contains(pr.In.Header.Get("Accept"), "text/html") {
+				pr.Out.Header.Del("If-None-Match")
+				pr.Out.Header.Del("If-Modified-Since")
+			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			return modifyHTML(resp, opts)
@@ -75,6 +80,8 @@ func modifyHTML(resp *http.Response, opts Options) error {
 	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
 	resp.Header.Del("Content-Encoding")
 	resp.Header.Del("ETag")
+	resp.Header.Del("Last-Modified")
+	resp.Header.Set("Cache-Control", "no-store")
 	return nil
 }
 

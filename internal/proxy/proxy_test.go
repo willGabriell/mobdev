@@ -158,3 +158,27 @@ func TestWebSocketPassThrough(t *testing.T) {
 		t.Fatalf("msg %q err %v", msg, err)
 	}
 }
+
+func TestHTMLNotCached(t *testing.T) {
+	var gotIMS string
+	p := newProxy(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotIMS = r.Header.Get("If-Modified-Since")
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Last-Modified", "Mon, 02 Jan 2006 15:04:05 GMT")
+		io.WriteString(w, "<head></head>")
+	}))
+	req, _ := http.NewRequest("GET", p.URL, nil)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	req.Header.Set("If-Modified-Since", "Mon, 02 Jan 2006 15:04:05 GMT")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if gotIMS != "" {
+		t.Error("If-Modified-Since repassado em navegação")
+	}
+	if resp.Header.Get("Last-Modified") != "" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("headers de cache: %v", resp.Header)
+	}
+}
