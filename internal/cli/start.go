@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -23,6 +24,7 @@ import (
 	"github.com/willGabriell/mobdev/internal/proxy"
 	"github.com/willGabriell/mobdev/internal/session"
 	"github.com/willGabriell/mobdev/internal/store"
+	"github.com/willGabriell/mobdev/internal/tunnel"
 )
 
 const defaultProxyPort = 8787
@@ -35,6 +37,7 @@ type startOpts struct {
 	daemon       bool
 	sessionID    string
 	noColor      bool
+	tunnel       bool
 }
 
 // startResult é a saída do start (texto e --json).
@@ -91,6 +94,7 @@ func (a *app) startCmd() *cobra.Command {
 	cmd.Flags().IntVar(&o.proxyPort, "proxy-port", defaultProxyPort, "porta do proxy (escuta em 0.0.0.0)")
 	cmd.Flags().BoolVar(&o.foreground, "foreground", false, "roda em primeiro plano imprimindo os logs")
 	cmd.Flags().BoolVar(&o.noColor, "no-color", false, "desliga as cores")
+	cmd.Flags().BoolVar(&o.tunnel, "tunnel", false, "abre um túnel HTTPS com o cloudflared")
 	cmd.Flags().BoolVar(&o.daemon, "daemon", false, "uso interno")
 	cmd.Flags().StringVar(&o.sessionID, "session-id", "", "uso interno")
 	_ = cmd.Flags().MarkHidden("daemon")
@@ -103,6 +107,9 @@ func daemonArgs(o startOpts) []string {
 	args := []string{"start", strconv.Itoa(o.targetPort), "--daemon", "--session-id", o.sessionID}
 	if o.proxyPortSet {
 		args = append(args, "--proxy-port", strconv.Itoa(o.proxyPort))
+	}
+	if o.tunnel {
+		args = append(args, "--tunnel")
 	}
 	return args
 }
@@ -240,6 +247,11 @@ func (a *app) runSession(ctx context.Context, o startOpts) error {
 		LocalURLs: urls, ControlPort: cln.Addr().(*net.TCPAddr).Port, ControlToken: token,
 		DeviceKey: key, StartedAt: started, EventsPath: eventsPath,
 	}
+	if o.tunnel {
+		if err := a.startTunnel(ctx, o, sess, h); err != nil {
+			return err
+		}
+	}
 	if err := sess.Save(); err != nil {
 		return err
 	}
@@ -276,4 +288,28 @@ func (a *app) runSession(ctx context.Context, o startOpts) error {
 			return nil
 		}
 	}
+}
+
+// startTunnel abre o túnel, grava a URL pública na sessão e supervisiona quedas.
+func (a *app) startTunnel(ctx context.Context, o startOpts, sess *session.Session, h *hub.Hub) error {
+	logw := io.Discard
+	if o.daemon {
+		logw = a.stderr
+	}
+	topts := tunnel.Options{LocalURL: fmt.Sprintf("http://localhost:%d", sess.ProxyPort), Log: logw}
+	tn, err := tunnel.Start(ctx, topts)
+	if err != nil {
+		return err
+	}
+	sess.PublicURL = tn.URL
+	go tunnel.Supervise(ctx, tn, topts,
+		func(err error) {
+			h.Publish(store.Event{Type: "tunnel_down", Level: "warn", Message: fmt.Sprintf("túnel caiu: %v", err)})
+		},
+		func(u string) {
+			sess.PublicURL = u
+			_ = sess.Save()
+			h.Publish(store.Event{Type: "tunnel_up", Level: "info", Message: "túnel de volta: " + u, Extra: map[string]any{"url": u}})
+		})
+	return nil
 }
