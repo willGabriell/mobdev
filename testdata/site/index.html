@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>mobdev: página de teste</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; max-width: 480px; }
+    button { display: block; width: 100%; margin: 8px 0; padding: 14px; font-size: 16px; border-radius: 8px; border: 1px solid #888; background: #f4f4f4; }
+    #out { font-family: monospace; font-size: 13px; white-space: pre-wrap; color: #444; }
+  </style>
+</head>
+<body>
+  <h1>mobdev</h1>
+  <p>Cada botão dispara um cenário que o mobdev deve capturar.</p>
+  <button id="log-object">console.log com objeto</button>
+  <button id="console-error">console.error</button>
+  <button id="throw">erro não tratado</button>
+  <button id="reject">promise rejeitada</button>
+  <button id="fetch-404">fetch para URL 404</button>
+  <button id="fetch-bad-host">fetch para host inexistente</button>
+  <button id="circular">objeto com referência circular</button>
+  <p><a href="no-head.html">página sem &lt;head&gt;</a></p>
+  <div id="out"></div>
+  <script>
+    function out(msg) { document.getElementById('out').textContent = msg; }
+    function on(id, fn) { document.getElementById(id).addEventListener('click', fn); }
+
+    on('log-object', function () {
+      console.log('usuário carregado', { id: 42, nome: 'Ana', tags: ['a', 'b'], endereco: { cidade: 'Natal' } });
+      out('console.log enviado');
+    });
+    on('console-error', function () {
+      console.error('falha ao salvar matrícula', { codigo: 'E_SAVE' });
+      out('console.error enviado');
+    });
+    on('throw', function () {
+      out('lançando erro...');
+      var aluno;
+      return aluno.id; // TypeError: Cannot read properties of undefined (reading 'id')
+    });
+    on('reject', function () {
+      Promise.reject(new Error('promise rejeitada de propósito'));
+      out('promise rejeitada');
+    });
+    on('fetch-404', function () {
+      fetch('/nao-existe.json').then(function (r) { out('status ' + r.status); });
+    });
+    on('fetch-bad-host', function () {
+      fetch('https://host-que-nao-existe.invalid/api').catch(function (e) { out('fetch falhou: ' + e.message); });
+    });
+    on('circular', function () {
+      var a = { nome: 'a' };
+      a.self = a;
+      a.filhos = [a];
+      console.log('objeto circular', a);
+      out('objeto circular enviado');
+    });
+  </script>
+</body>
+</html>
