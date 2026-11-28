@@ -56,6 +56,7 @@ type Hub struct {
 	devices map[string]*device
 	subs    map[chan store.Event]struct{}
 	diags   map[string]*Diagnostic
+	pending map[string]*pending
 }
 
 // New cria um hub. sink (opcional) recebe cada evento em ordem, de forma síncrona.
@@ -66,6 +67,7 @@ func New(deviceKey string, sink func(store.Event)) *Hub {
 		devices: map[string]*device{},
 		subs:    map[chan store.Event]struct{}{},
 		diags:   map[string]*Diagnostic{},
+		pending: map[string]*pending{},
 	}
 }
 
@@ -124,6 +126,12 @@ type incoming struct {
 	PageURL string          `json:"pageUrl"`
 	Ts      string          `json:"ts"`
 	Extra   map[string]any  `json:"extra"`
+
+	// Campos de command_result.
+	ID    string          `json:"id"`
+	OK    bool            `json:"ok"`
+	Value json.RawMessage `json:"value"`
+	Error string          `json:"error"`
 }
 
 func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
@@ -197,6 +205,10 @@ func (h *Hub) handleMessage(id string, data []byte) {
 	}
 	if in.Ts != "" {
 		extra["clientTs"] = in.Ts
+	}
+	if in.Type == "command_result" {
+		h.commandResult(id, in, extra)
+		return
 	}
 	h.diagnose(h.Publish(store.Event{
 		DeviceID: id,
@@ -284,6 +296,7 @@ func (h *Hub) detach(id string, c *websocket.Conn) {
 		}
 		d.info.Connected = len(d.conns) > 0
 	}
+	h.failPending(c, ErrDeviceGone)
 	h.mu.Unlock()
 	h.Publish(store.Event{DeviceID: id, Type: "disconnect", Message: "aparelho desconectado"})
 }

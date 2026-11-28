@@ -173,7 +173,38 @@
     };
   }
 
-  var onMessage = safe(function () { /* comandos chegam em sprints futuras */ });
+  // ---------- comandos (só chegam do mobdev, pela API de controle local) ----------
+
+  var MAX_RESULT = 65536;
+  var commands = {
+    ping: function () { return 'pong'; }
+  };
+
+  function reply(id, ok, value, error) {
+    var msg = { type: 'command_result', id: id, ok: ok, ts: new Date().toISOString(), pageUrl: location.href };
+    if (ok) msg.value = value; else msg.error = String(error);
+    var s;
+    try { s = JSON.stringify(msg); } catch (e) { s = null; }
+    if (!s) s = JSON.stringify({ type: 'command_result', id: id, ok: false, error: 'resultado não serializável' });
+    if (s.length > MAX_RESULT + 1024) {
+      s = JSON.stringify({ type: 'command_result', id: id, ok: false, error: 'resultado maior que 64 KB' });
+    }
+    if (state.open) {
+      try { state.ws.send(s); return; } catch (e) { /* cai no buffer */ }
+    }
+    state.buffer.push(s);
+  }
+
+  var onMessage = safe(function (ev) {
+    var m = JSON.parse(ev.data);
+    if (!m || m.type !== 'command' || !m.id) return;
+    var fn = commands[m.name];
+    if (!fn) return reply(m.id, false, null, 'comando desconhecido: ' + m.name);
+    Promise.resolve()
+      .then(function () { return fn(m.payload || {}); })
+      .then(function (v) { reply(m.id, true, v === undefined ? null : v); },
+        function (e) { reply(m.id, false, null, e && e.message ? e.message : String(e)); });
+  });
 
   var connect = safe(function () {
     if (!window.WebSocket) return;
@@ -211,7 +242,6 @@
 
   window.__mobdev.send = safe(send);
   window.__mobdev.serialize = function (v) { return serialize(v, 0, []); };
-  window.__mobdev.onMessage = function (fn) { onMessage = safe(fn); };
 
   // ---------- hooks: console ----------
 

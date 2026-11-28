@@ -2,6 +2,8 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -140,4 +142,103 @@ func TestDiagnostics(t *testing.T) {
 	if d := h.Diagnostics(); len(d) != 3 || d[0].Code != "insecure_context" || d[0].Seq == 0 || d[0].Hint == "" {
 		t.Fatalf("diagnostics %+v", d)
 	}
+}
+
+// fakeAgent responde aos comandos como o agent.js faria.
+func fakeAgent(t *testing.T, c *websocket.Conn, respond func(name string) string) {
+	go func() {
+		for {
+			_, data, err := c.Read(context.Background())
+			if err != nil {
+				return
+			}
+			var m struct{ Type, ID, Name string }
+			json.Unmarshal(data, &m)
+			if m.Type != "command" {
+				continue
+			}
+			if r := respond(m.Name); r != "" {
+				c.Write(context.Background(), websocket.MessageText, []byte(strings.ReplaceAll(r, "ID", m.ID)))
+			}
+		}
+	}()
+}
+
+func TestSendCommand(t *testing.T) {
+	h, s := newHub(t)
+	ctx := context.Background()
+	if _, err := h.SendCommand(ctx, "", "ping", nil, time.Second); !errors.Is(err, ErrNoDevice) {
+		t.Fatalf("sem aparelho: %v", err)
+	}
+	c, _, err := dial(t, s, "KEY", "d_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeAgent(t, c, func(name string) string {
+		switch name {
+		case "ping":
+			return `{"type":"command_result","id":"ID","ok":true,"value":"pong"}`
+		case "quebra":
+			return `{"type":"command_result","id":"ID","ok":false,"error":"falhou"}`
+		}
+		return "" // não responde
+	})
+	waitConnected(t, h, "d_1")
+
+	r, err := h.SendCommand(ctx, "", "ping", nil, 2*time.Second)
+	if err != nil || !r.OK || string(r.Value) != `"pong"` || r.Seq == 0 {
+		t.Fatalf("ping: %+v %v", r, err)
+	}
+	if r, err := h.SendCommand(ctx, "d_1", "quebra", nil, 2*time.Second); err != nil || r.OK || r.Error != "falhou" {
+		t.Fatalf("quebra: %+v %v", r, err)
+	}
+	if _, err := h.SendCommand(ctx, "", "mudo", nil, 200*time.Millisecond); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("timeout: %v", err)
+	}
+
+	// Resultado forjado para um id que não foi enviado é ignorado.
+	c.Write(ctx, websocket.MessageText, []byte(`{"type":"command_result","id":"c_inventado","ok":true}`))
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.SendCommand(ctx, "", "mudo", nil, 5*time.Second)
+		done <- err
+	}()
+	time.Sleep(200 * time.Millisecond)
+	c.Close(websocket.StatusNormalClosure, "")
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrDeviceGone) {
+			t.Fatalf("desconexão: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("desconexão não encerrou o comando")
+	}
+}
+
+func TestResolveDeviceAmbiguous(t *testing.T) {
+	h, s := newHub(t)
+	for _, id := range []string{"d_1", "d_2"} {
+		if _, _, err := dial(t, s, "KEY", id); err != nil {
+			t.Fatal(err)
+		}
+		waitConnected(t, h, id)
+	}
+	if _, err := h.ResolveDevice(""); err == nil || !strings.Contains(err.Error(), "2 aparelhos") {
+		t.Fatalf("esperava ambiguidade: %v", err)
+	}
+	if id, err := h.ResolveDevice("d_2"); err != nil || id != "d_2" {
+		t.Fatal(err)
+	}
+}
+
+func waitConnected(t *testing.T, h *Hub, id string) {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		if _, err := h.ResolveDevice(id); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s não conectou", id)
 }
