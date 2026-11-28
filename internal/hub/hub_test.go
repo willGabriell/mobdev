@@ -1,0 +1,114 @@
+package hub
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/willGabriell/mobdev/internal/store"
+)
+
+func newHub(t *testing.T) (*Hub, *httptest.Server) {
+	t.Helper()
+	h := New("KEY", nil)
+	s := httptest.NewServer(h)
+	t.Cleanup(s.Close)
+	return h, s
+}
+
+func dial(t *testing.T, s *httptest.Server, key, dev string) (*websocket.Conn, *http.Response, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	u := "ws" + strings.TrimPrefix(s.URL, "http") + "/__mobdev/ws?k=" + key + "&d=" + dev
+	return websocket.Dial(ctx, u, nil)
+}
+
+func next(t *testing.T, ch <-chan store.Event) store.Event {
+	t.Helper()
+	select {
+	case e := <-ch:
+		return e
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout esperando evento")
+		return store.Event{}
+	}
+}
+
+func TestInvalidKeyRejected(t *testing.T) {
+	_, s := newHub(t)
+	_, resp, err := dial(t, s, "errada", "d_1")
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("esperava 401, resp %v err %v", resp, err)
+	}
+}
+
+func TestAgentJSServed(t *testing.T) {
+	_, s := newHub(t)
+	resp, err := http.Get(s.URL + "/__mobdev/agent.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("status %d cache %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+	}
+}
+
+func TestEventsSeqAndDisconnect(t *testing.T) {
+	h, s := newHub(t)
+	ch, cancel := h.Subscribe()
+	defer cancel()
+
+	c, _, err := dial(t, s, "KEY", "d_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	c.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","ts":"2026-01-01T00:00:00Z","extra":{"userAgent":"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1","isSecureContext":true}}`))
+	c.Write(ctx, websocket.MessageText, []byte(`{"type":"console","level":"error","message":"boom","args":["boom"]}`))
+	c.Write(ctx, websocket.MessageText, []byte(`{"type":"command","id":"x"}`)) // descartado
+	c.Write(ctx, websocket.MessageText, []byte(`{"type":"console","level":"log","message":"dois"}`))
+
+	e1, e2, e3 := next(t, ch), next(t, ch), next(t, ch)
+	if e1.Type != "hello" || e2.Message != "boom" || e3.Message != "dois" {
+		t.Fatalf("ordem errada: %v %v %v", e1.Type, e2.Message, e3.Message)
+	}
+	if e1.Seq != 1 || e2.Seq != 2 || e3.Seq != 3 {
+		t.Fatalf("seq: %d %d %d", e1.Seq, e2.Seq, e3.Seq)
+	}
+	if e1.Extra["clientTs"] != "2026-01-01T00:00:00Z" || e2.DeviceID != "d_1" {
+		t.Fatalf("clientTs/deviceId: %v %v", e1.Extra, e2.DeviceID)
+	}
+	devs := h.Devices()
+	if len(devs) != 1 || devs[0].Name != "iPhone Safari" || !devs[0].Connected || !devs[0].IsSecureContext {
+		t.Fatalf("devices: %+v", devs)
+	}
+
+	c.Close(websocket.StatusNormalClosure, "")
+	if e := next(t, ch); e.Type != "disconnect" || e.DeviceID != "d_1" || e.Seq != 4 {
+		t.Fatalf("esperava disconnect, veio %+v", e)
+	}
+	if h.Devices()[0].Connected {
+		t.Fatal("aparelho ainda conectado")
+	}
+}
+
+func TestShortName(t *testing.T) {
+	cases := map[string]string{
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0 Mobile/15E148 Safari/604.1": "iPhone Chrome",
+		"Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36":                      "Android Chrome",
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36":                            "Desktop Chrome",
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15":                     "Desktop Safari",
+	}
+	for ua, want := range cases {
+		if got := ShortName(ua); got != want {
+			t.Errorf("%q -> %q, want %q", ua, got, want)
+		}
+	}
+}
