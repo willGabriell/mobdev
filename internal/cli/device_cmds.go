@@ -75,3 +75,30 @@ func (a *app) navigateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&sessionID, "session", "", "id da sessão (padrão: a atual)")
 	return cmd
 }
+
+func (a *app) evalCmd() *cobra.Command {
+	var device, sessionID string
+	var timeout float64
+	cmd := &cobra.Command{
+		Use:   "eval <código>",
+		Short: "Executa JavaScript na página do aparelho (exige start com --allow-eval)",
+		Long: "Executa o código na página do aparelho e devolve o valor serializado. Expressões devolvem o valor\n" +
+			"(ex.: document.title); blocos precisam de return. Promises são aguardadas.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, c, err := connect(sessionID)
+			if err != nil {
+				return err
+			}
+			res, err := c.Command(cmd.Context(), device, "eval", control.EvalRequest{Code: args[0], TimeoutSeconds: timeout})
+			if err != nil {
+				return err
+			}
+			return a.printCommand(res, string(res.Value))
+		},
+	}
+	cmd.Flags().StringVar(&device, "device", "", "id do aparelho (opcional se houver só um)")
+	cmd.Flags().Float64Var(&timeout, "timeout", 10, "segundos esperando o resultado (máx. 60)")
+	cmd.Flags().StringVar(&sessionID, "session", "", "id da sessão (padrão: a atual)")
+	return cmd
+}

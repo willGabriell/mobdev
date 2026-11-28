@@ -3,6 +3,8 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -85,3 +87,47 @@ func TestReloadWaitsForHello(t *testing.T) {
 }
 
 func storeQueryTypes(types ...string) store.Query { return store.Query{Types: types} }
+
+func TestEvalOptIn(t *testing.T) {
+	e := setup(t)
+	received := make(chan string, 10)
+	fakeDevice(t, e, "d_1", func(name string, payload json.RawMessage) []string {
+		received <- name
+		return []string{`{"type":"command_result","id":"ID","ok":true,"value":42}`}
+	})
+	ctx := context.Background()
+
+	// Sem --allow-eval: 403 e nada chega ao aparelho.
+	_, err := e.cli.Command(ctx, "", "eval", EvalRequest{Code: "1+1"})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden || !strings.Contains(apiErr.Message, "--allow-eval") {
+		t.Fatalf("sem allow-eval: %v", err)
+	}
+
+	// Sem token: 401, mesmo com eval liberado.
+	srvEval := &Server{Token: "TOKEN", Store: e.st, Hub: e.hub, StartedAt: time.Now(), AllowEval: true}
+	hs := httptest.NewServer(srvEval.Handler())
+	defer hs.Close()
+	resp, err := http.Post(hs.URL+"/devices/_/eval", "application/json", strings.NewReader(`{"code":"1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("sem token: %d", resp.StatusCode)
+	}
+	select {
+	case n := <-received:
+		t.Fatalf("aparelho recebeu %q sem autorização", n)
+	default:
+	}
+
+	ok := &Client{BaseURL: hs.URL, Token: "TOKEN", HTTP: hs.Client()}
+	res, err := ok.Command(ctx, "", "eval", EvalRequest{Code: "6*7"})
+	if err != nil || !res.OK || string(res.Value) != "42" {
+		t.Fatalf("eval liberado: %+v %v", res, err)
+	}
+	if _, err := ok.Command(ctx, "", "eval", EvalRequest{Code: strings.Repeat("x", MaxEvalCode+1)}); !errors.As(err, &apiErr) || apiErr.Status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("código grande: %v", err)
+	}
+}

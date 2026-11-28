@@ -31,8 +31,8 @@ func (a *app) mcpOptions() mcp.Options {
 // mcpStart reaproveita a sessão da porta ou sobe uma nova em background.
 func mcpStart(_ context.Context, req mcp.StartRequest) (*session.Session, bool, error) {
 	if s := session.FindByPort(req.Port); s != nil {
-		return s, true, nil
+		return s, true, checkReuse(s, req.AllowEval)
 	}
-	s, err := spawnSession(startOpts{targetPort: req.Port, proxyPort: defaultProxyPort, tunnel: req.Tunnel})
+	s, err := spawnSession(startOpts{targetPort: req.Port, proxyPort: defaultProxyPort, tunnel: req.Tunnel, allowEval: req.AllowEval})
 	return s, false, err
 }

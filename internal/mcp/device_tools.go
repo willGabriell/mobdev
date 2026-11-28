@@ -52,3 +52,23 @@ func (s *Server) deviceTools(srv *sdk.Server) {
 		return nil, res, err
 	})
 }
+
+type evalIn struct {
+	Code           string  `json:"code" jsonschema:"JavaScript executado na página. Expressões devolvem o valor; blocos precisam de return; Promises são aguardadas. Até 16 KB."`
+	DeviceID       string  `json:"deviceId,omitempty" jsonschema:"id do aparelho (opcional se houver só um conectado)"`
+	TimeoutSeconds float64 `json:"timeoutSeconds,omitempty" jsonschema:"tempo máximo esperando o resultado (padrão 10, máximo 60)"`
+}
+
+func (s *Server) evalTool(srv *sdk.Server) {
+	destructive := true
+	sdk.AddTool(srv, &sdk.Tool{
+		Name: "eval_on_device",
+		Description: "ATENÇÃO: executa código JavaScript arbitrário na página real do usuário, no celular dele, com os dados e a sessão dele. " +
+			"Só funciona se a sessão foi iniciada com allowEval: true. Prefira get_dom_snapshot, get_computed_styles e interact quando bastarem. " +
+			"Devolve o valor serializado (até 64 KB). Falha se o CSP da página não tiver 'unsafe-eval'.",
+		Annotations: &sdk.ToolAnnotations{DestructiveHint: &destructive},
+	}, func(ctx context.Context, _ *sdk.CallToolRequest, in evalIn) (*sdk.CallToolResult, *control.CommandResponse, error) {
+		res, err := runCommand(ctx, in.DeviceID, "eval", control.EvalRequest{Code: in.Code, TimeoutSeconds: in.TimeoutSeconds})
+		return nil, res, err
+	})
+}

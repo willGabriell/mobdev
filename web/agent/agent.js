@@ -201,6 +201,23 @@
       });
     },
 
+    // Só chega aqui se a sessão foi iniciada com --allow-eval (checado no mobdev).
+    eval: function (p) {
+      var code = String(p.code || '');
+      var blocked = function (e) {
+        return e instanceof EvalError || /unsafe-eval|Content Security Policy/i.test(String(e && e.message));
+      };
+      var cspError = new Error("o Content-Security-Policy da página bloqueia eval (falta 'unsafe-eval' em script-src)");
+      var fn;
+      try {
+        fn = new Function('return (' + code + '\n)'); // expressão: devolve o valor
+      } catch (e) {
+        if (blocked(e)) throw cspError;
+        try { fn = new Function(code); } catch (e2) { throw blocked(e2) ? cspError : e2; } // bloco com return
+      }
+      return Promise.resolve(fn.call(window)).then(function (v) { return serialize(v, 0, []); });
+    },
+
     navigate: function (p) {
       var path = String(p.path || '');
       if (path.charAt(0) !== '/' || path.charAt(1) === '/' || path.charAt(1) === '\\') {

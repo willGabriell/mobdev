@@ -30,6 +30,7 @@ type Session struct {
 	DeviceKey    string    `json:"deviceKey"`
 	StartedAt    time.Time `json:"startedAt"`
 	EventsPath   string    `json:"eventsPath"`
+	AllowEval    bool      `json:"allowEval"`
 }
 
 // Home é ~/.mobdev, ou $MOBDEV_HOME se definido (usado nos testes).

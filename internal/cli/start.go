@@ -41,6 +41,7 @@ type startOpts struct {
 	tunnelName   string
 	hostname     string
 	keepCSP      bool
+	allowEval    bool
 }
 
 // startResult é a saída do start (texto e --json).
@@ -92,6 +93,9 @@ func (a *app) startCmd() *cobra.Command {
 				return a.runSession(ctx, o)
 			}
 			if s := session.FindByPort(o.targetPort); s != nil {
+				if err := checkReuse(s, o.allowEval); err != nil {
+					return err
+				}
 				if o.foreground {
 					return fmt.Errorf("já existe a sessão %s para a porta %d; rode `mobdev stop` antes", s.ID, s.TargetPort)
 				}
@@ -112,6 +116,7 @@ func (a *app) startCmd() *cobra.Command {
 	cmd.Flags().StringVar(&o.tunnelName, "tunnel-name", "", "usa um túnel nomeado já criado (cloudflared tunnel run)")
 	cmd.Flags().StringVar(&o.hostname, "hostname", "", "hostname fixo do túnel nomeado, ex.: dev.seudominio.com")
 	cmd.Flags().BoolVar(&o.keepCSP, "keep-csp", false, "não altera o Content-Security-Policy das páginas")
+	cmd.Flags().BoolVar(&o.allowEval, "allow-eval", false, "permite executar JavaScript arbitrário no aparelho (mobdev eval)")
 	cmd.Flags().BoolVar(&o.daemon, "daemon", false, "uso interno")
 	cmd.Flags().StringVar(&o.sessionID, "session-id", "", "uso interno")
 	_ = cmd.Flags().MarkHidden("daemon")
@@ -133,6 +138,9 @@ func daemonArgs(o startOpts) []string {
 	}
 	if o.keepCSP {
 		args = append(args, "--keep-csp")
+	}
+	if o.allowEval {
+		args = append(args, "--allow-eval")
 	}
 	return args
 }
@@ -247,7 +255,7 @@ func (a *app) runSession(ctx context.Context, o startOpts) error {
 	}
 	token := session.RandomHex(32)
 	started := time.Now().UTC()
-	ctrl := &control.Server{Token: token, Store: st, Hub: h, StartedAt: started, Shutdown: cancel}
+	ctrl := &control.Server{Token: token, Store: st, Hub: h, StartedAt: started, Shutdown: cancel, AllowEval: o.allowEval}
 
 	srvs := []*http.Server{
 		{Handler: mux, ReadHeaderTimeout: 10 * time.Second},
@@ -273,7 +281,7 @@ func (a *app) runSession(ctx context.Context, o startOpts) error {
 	sess := &session.Session{
 		ID: id, PID: os.Getpid(), TargetPort: o.targetPort, ProxyPort: proxyPort,
 		LocalURLs: urls, ControlPort: cln.Addr().(*net.TCPAddr).Port, ControlToken: token,
-		DeviceKey: key, StartedAt: started, EventsPath: eventsPath,
+		DeviceKey: key, StartedAt: started, EventsPath: eventsPath, AllowEval: o.allowEval,
 	}
 	if o.tunnel || o.tunnelName != "" {
 		if err := a.startTunnel(ctx, o, sess, h); err != nil {
@@ -344,5 +352,13 @@ func (a *app) startTunnel(ctx context.Context, o startOpts, sess *session.Sessio
 			_ = sess.Save()
 			h.Publish(store.Event{Type: "tunnel_up", Level: "info", Message: "túnel de volta: " + u, Extra: map[string]any{"url": u}})
 		})
+	return nil
+}
+
+// checkReuse impede reaproveitar uma sessão sem eval quando o eval foi pedido.
+func checkReuse(s *session.Session, allowEval bool) error {
+	if allowEval && !s.AllowEval {
+		return fmt.Errorf("a sessão %s da porta %d foi iniciada sem --allow-eval; rode `mobdev stop` e inicie de novo com --allow-eval", s.ID, s.TargetPort)
+	}
 	return nil
 }

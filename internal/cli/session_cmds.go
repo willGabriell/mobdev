@@ -67,12 +67,14 @@ type sessionInfo struct {
 	PublicURL  string    `json:"publicUrl"`
 	EventsPath string    `json:"eventsPath"`
 	StartedAt  time.Time `json:"startedAt"`
+	AllowEval  bool      `json:"allowEval"`
 }
 
 func infoOf(s *session.Session) *sessionInfo {
 	return &sessionInfo{
 		ID: s.ID, PID: s.PID, TargetPort: s.TargetPort, ProxyPort: s.ProxyPort,
 		LocalURLs: s.LocalURLs, PublicURL: s.PublicURL, EventsPath: s.EventsPath, StartedAt: s.StartedAt,
+		AllowEval: s.AllowEval,
 	}
 }
 

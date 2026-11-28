@@ -20,6 +20,7 @@ type fileConfig struct {
 	TunnelName string `yaml:"tunnelName"`
 	Hostname   string `yaml:"hostname"`
 	KeepCSP    bool   `yaml:"keepCsp"`
+	AllowEval  bool   `yaml:"allowEval"`
 }
 
 func loadConfig(path string) (*fileConfig, error) {
@@ -59,6 +60,9 @@ func applyConfig(cmd *cobra.Command, o *startOpts, path string) error {
 	}
 	if unset("keep-csp") {
 		o.keepCSP = o.keepCSP || c.KeepCSP
+	}
+	if unset("allow-eval") {
+		o.allowEval = o.allowEval || c.AllowEval
 	}
 	return nil
 }

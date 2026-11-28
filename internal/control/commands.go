@@ -30,6 +30,21 @@ type ReloadRequest struct {
 	Hard bool `json:"hard,omitempty"`
 }
 
+// EvalRequest é o corpo de POST /devices/{id}/eval.
+type EvalRequest struct {
+	Code           string  `json:"code"`
+	TimeoutSeconds float64 `json:"timeoutSeconds,omitempty"`
+}
+
+// Limites do eval.
+const (
+	MaxEvalCode   = 16 << 10
+	MaxEvalResult = 64 << 10
+)
+
+// ErrEvalDisabled explica como habilitar o eval.
+const ErrEvalDisabled = "eval desligado nesta sessão: inicie com `mobdev start <porta> --allow-eval` (ou allowEval: true no start_session)"
+
 // NavigateRequest é o corpo de POST /devices/{id}/navigate.
 type NavigateRequest struct {
 	Path string `json:"path"`
@@ -43,6 +58,7 @@ func (s *Server) commandRoutes(mux *http.ServeMux) {
 		}
 		s.reloadLike(w, r, "reload", req)
 	})
+	mux.HandleFunc("POST /devices/{id}/eval", s.eval)
 	mux.HandleFunc("POST /devices/{id}/navigate", func(w http.ResponseWriter, r *http.Request) {
 		var req NavigateRequest
 		if !decode(w, r, &req) {
@@ -125,4 +141,43 @@ func (s *Server) reloadLike(w http.ResponseWriter, r *http.Request, name string,
 			return
 		}
 	}
+}
+
+func (s *Server) eval(w http.ResponseWriter, r *http.Request) {
+	if !s.AllowEval {
+		writeError(w, http.StatusForbidden, ErrEvalDisabled)
+		return
+	}
+	var req EvalRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Code) == "" {
+		writeError(w, http.StatusBadRequest, "code vazio")
+		return
+	}
+	if len(req.Code) > MaxEvalCode {
+		writeError(w, http.StatusRequestEntityTooLarge, "code maior que 16 KB")
+		return
+	}
+	dev, err := s.Hub.ResolveDevice(deviceParam(r))
+	if err != nil {
+		commandError(w, err)
+		return
+	}
+	timeout := time.Duration(req.TimeoutSeconds * float64(time.Second))
+	res, err := s.Hub.SendCommand(r.Context(), dev, "eval", map[string]string{"code": req.Code}, min(timeout, MaxWait))
+	if err != nil {
+		commandError(w, err)
+		return
+	}
+	out := CommandResponse{DeviceID: dev, OK: res.OK, Value: res.Value, Error: res.Error}
+	if len(out.Value) > MaxEvalResult {
+		out = CommandResponse{DeviceID: dev, Error: "resultado maior que 64 KB"}
+	}
+	if !out.OK {
+		writeJSON(w, http.StatusUnprocessableEntity, out)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }

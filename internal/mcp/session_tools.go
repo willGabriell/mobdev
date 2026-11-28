@@ -13,8 +13,9 @@ import (
 )
 
 type startIn struct {
-	Port   int  `json:"port" jsonschema:"porta do dev server local (ex.: 5173, 4200)"`
-	Tunnel bool `json:"tunnel,omitempty" jsonschema:"abre um túnel HTTPS com o cloudflared (acesso fora da rede local e contexto seguro)"`
+	Port      int  `json:"port" jsonschema:"porta do dev server local (ex.: 5173, 4200)"`
+	Tunnel    bool `json:"tunnel,omitempty" jsonschema:"abre um túnel HTTPS com o cloudflared (acesso fora da rede local e contexto seguro)"`
+	AllowEval bool `json:"allowEval,omitempty" jsonschema:"permite eval_on_device (executar JavaScript na página do usuário). Desligado por padrão."`
 }
 
 type sessionOut struct {

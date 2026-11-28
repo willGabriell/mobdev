@@ -23,8 +23,9 @@ type StartFunc func(ctx context.Context, req StartRequest) (s *session.Session, 
 
 // StartRequest são os parâmetros de start_session.
 type StartRequest struct {
-	Port   int
-	Tunnel bool
+	Port      int
+	Tunnel    bool
+	AllowEval bool
 }
 
 // Options configura o servidor.
@@ -52,6 +53,7 @@ func (s *Server) register(srv *sdk.Server) {
 	s.sessionTools(srv)
 	s.readTools(srv)
 	s.deviceTools(srv)
+	s.evalTool(srv)
 }
 
 // errNoSession é devolvido pelas tools que precisam de uma sessão ativa.

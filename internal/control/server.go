@@ -43,6 +43,8 @@ type Server struct {
 	StartedAt time.Time
 	// Shutdown (opcional) encerra o daemon; chamado por POST /shutdown.
 	Shutdown func()
+	// AllowEval libera POST /devices/{id}/eval (opt-in com --allow-eval).
+	AllowEval bool
 }
 
 // Listen abre um listener em 127.0.0.1 numa porta aleatória. Nunca em outra interface.
