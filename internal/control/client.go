@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -66,10 +67,14 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		var e struct {
 			Error string `json:"error"`
 		}
-		_ = json.NewDecoder(resp.Body).Decode(&e)
+		_ = json.Unmarshal(b, &e)
+		if resp.StatusCode == http.StatusUnprocessableEntity && out != nil {
+			_ = json.Unmarshal(b, out) // o aparelho respondeu ok=false; o corpo traz os detalhes
+		}
 		if e.Error == "" {
 			e.Error = resp.Status
 		}
@@ -160,4 +165,23 @@ func (c *Client) Diagnostics(ctx context.Context) ([]hub.Diagnostic, error) {
 	}
 	err := c.do(ctx, http.MethodGet, "/diagnostics", nil, nil, &out)
 	return out.Diagnostics, err
+}
+
+func devicePath(deviceID, cmd string) string {
+	if deviceID == "" {
+		deviceID = "_"
+	}
+	return "/devices/" + url.PathEscape(deviceID) + "/" + cmd
+}
+
+// Command envia um comando a um aparelho (deviceID vazio = único conectado).
+// Respostas com ok=false voltam com o erro do aparelho em CommandResponse.Error.
+func (c *Client) Command(ctx context.Context, deviceID, cmd string, body any) (CommandResponse, error) {
+	var out CommandResponse
+	err := c.do(ctx, http.MethodPost, devicePath(deviceID, cmd), nil, body, &out)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusUnprocessableEntity {
+		return out, nil
+	}
+	return out, err
 }

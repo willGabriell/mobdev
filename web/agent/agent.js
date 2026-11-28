@@ -176,8 +176,41 @@
   // ---------- comandos (só chegam do mobdev, pela API de controle local) ----------
 
   var MAX_RESULT = 65536;
+  function later(fn) { setTimeout(function () { try { fn(); } catch (e) { /* ignora */ } }, 50); }
+
   var commands = {
-    ping: function () { return 'pong'; }
+    ping: function () { return 'pong'; },
+
+    // Responde antes de recarregar; o mobdev espera o próximo hello para confirmar.
+    reload: function (p) {
+      var clear = Promise.resolve();
+      if (p.hard) {
+        // Não dá para limpar o cache HTTP via JS; limpamos CacheStorage e service workers.
+        try {
+          var jobs = [];
+          if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+          }
+          clear = Promise.all(jobs).catch(function () {});
+        } catch (e) { /* segue sem limpar */ }
+      }
+      return clear.then(function () {
+        later(function () { location.reload(); });
+        return { reloading: true, hard: !!p.hard };
+      });
+    },
+
+    navigate: function (p) {
+      var path = String(p.path || '');
+      if (path.charAt(0) !== '/' || path.charAt(1) === '/' || path.charAt(1) === '\\') {
+        throw new Error('só caminhos relativos à origem, ex.: /rota');
+      }
+      var url = new URL(path, location.origin);
+      if (url.origin !== location.origin) throw new Error('caminho fora da origem da página');
+      later(function () { location.assign(url.href); });
+      return { url: url.href };
+    }
   };
 
   function reply(id, ok, value, error) {

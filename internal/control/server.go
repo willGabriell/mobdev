@@ -63,6 +63,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /events", s.events)
 	mux.HandleFunc("GET /events/wait", s.wait)
 	mux.HandleFunc("GET /events/last-error", s.lastError)
+	s.commandRoutes(mux)
 	mux.HandleFunc("POST /shutdown", func(w http.ResponseWriter, r *http.Request) {
 		if s.Shutdown == nil {
 			writeError(w, http.StatusNotImplemented, "shutdown indisponível")

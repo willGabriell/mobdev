@@ -44,6 +44,7 @@ type reply struct {
 
 type pending struct {
 	device string
+	name   string
 	conn   *websocket.Conn
 	ch     chan reply
 }
@@ -95,7 +96,7 @@ func (h *Hub) SendCommand(ctx context.Context, deviceID, name string, payload an
 		h.mu.Unlock()
 		return CommandResult{}, fmt.Errorf("%w: %s", ErrNoDevice, dev)
 	}
-	p := &pending{device: dev, conn: d.last, ch: make(chan reply, 1)}
+	p := &pending{device: dev, name: name, conn: d.last, ch: make(chan reply, 1)}
 	h.pending[id] = p
 	h.mu.Unlock()
 	defer func() {
@@ -138,11 +139,11 @@ func (h *Hub) commandResult(dev string, in incoming, extra map[string]any) {
 	if len(in.Value) > 0 {
 		extra["value"] = in.Value
 	}
-	level := "info"
+	level, msg := "info", p.name+": ok"
 	if !in.OK {
-		level = "error"
+		level, msg = "error", p.name+": "+in.Error
 	}
-	e := h.Publish(store.Event{DeviceID: dev, Type: "command_result", Level: level, Message: in.Message,
+	e := h.Publish(store.Event{DeviceID: dev, Type: "command_result", Level: level, Message: msg,
 		PageURL: in.PageURL, Extra: extra})
 	select {
 	case p.ch <- reply{res: CommandResult{ID: in.ID, OK: in.OK, Value: in.Value, Error: in.Error, Seq: e.Seq}}:

@@ -51,6 +51,7 @@ func New(opts Options) *sdk.Server {
 func (s *Server) register(srv *sdk.Server) {
 	s.sessionTools(srv)
 	s.readTools(srv)
+	s.deviceTools(srv)
 }
 
 // errNoSession é devolvido pelas tools que precisam de uma sessão ativa.
