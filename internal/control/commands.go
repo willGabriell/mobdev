@@ -59,6 +59,9 @@ func (s *Server) commandRoutes(mux *http.ServeMux) {
 		s.reloadLike(w, r, "reload", req)
 	})
 	mux.HandleFunc("POST /devices/{id}/eval", s.eval)
+	for _, name := range []string{"dom_snapshot", "get_computed", "interact"} {
+		mux.HandleFunc("POST /devices/{id}/"+name, s.passthrough(name))
+	}
 	mux.HandleFunc("POST /devices/{id}/navigate", func(w http.ResponseWriter, r *http.Request) {
 		var req NavigateRequest
 		if !decode(w, r, &req) {
@@ -180,4 +183,49 @@ func (s *Server) eval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// DOMSnapshotRequest é o corpo de POST /devices/{id}/dom_snapshot.
+type DOMSnapshotRequest struct {
+	Selector string `json:"selector,omitempty"`
+	MaxDepth int    `json:"maxDepth,omitempty"`
+}
+
+// ComputedRequest é o corpo de POST /devices/{id}/get_computed.
+type ComputedRequest struct {
+	Selector   string   `json:"selector"`
+	Properties []string `json:"properties,omitempty"`
+}
+
+// InteractRequest é o corpo de POST /devices/{id}/interact.
+type InteractRequest struct {
+	Action   string `json:"action"`
+	Selector string `json:"selector,omitempty"`
+	Text     string `json:"text,omitempty"`
+}
+
+// passthrough repassa o corpo como payload de um comando que não executa código arbitrário.
+func (s *Server) passthrough(name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if !decode(w, r, &payload) {
+			return
+		}
+		dev, err := s.Hub.ResolveDevice(deviceParam(r))
+		if err != nil {
+			commandError(w, err)
+			return
+		}
+		res, err := s.Hub.SendCommand(r.Context(), dev, name, payload, 0)
+		if err != nil {
+			commandError(w, err)
+			return
+		}
+		out := CommandResponse{DeviceID: dev, OK: res.OK, Value: res.Value, Error: res.Error}
+		if !out.OK {
+			writeJSON(w, http.StatusUnprocessableEntity, out)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	}
 }

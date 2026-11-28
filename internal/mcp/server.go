@@ -54,6 +54,7 @@ func (s *Server) register(srv *sdk.Server) {
 	s.readTools(srv)
 	s.deviceTools(srv)
 	s.evalTool(srv)
+	s.domTools(srv)
 }
 
 // errNoSession é devolvido pelas tools que precisam de uma sessão ativa.

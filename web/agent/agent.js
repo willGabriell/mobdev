@@ -176,6 +176,62 @@
   // ---------- comandos (só chegam do mobdev, pela API de controle local) ----------
 
   var MAX_RESULT = 65536;
+  function find(selector) {
+    if (!selector) throw new Error('selector obrigatório');
+    var el = document.querySelector(selector);
+    if (!el) throw new Error('nenhum elemento para o seletor ' + selector);
+    return el;
+  }
+
+  function rectOf(el) {
+    var r = el.getBoundingClientRect();
+    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+  }
+
+  var SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, LINK: 1, META: 1 };
+  var ATTRS = ['href', 'type', 'role', 'aria-label', 'disabled', 'name', 'placeholder'];
+  var INTERACTIVE = /^(A|BUTTON|INPUT|SELECT|TEXTAREA|LABEL|SUMMARY)$/;
+
+  // Seletor curto e estável: #id quando houver, senão caminho com :nth-of-type até um ancestral com id.
+  function selectorOf(el) {
+    var parts = [];
+    while (el && el.nodeType === 1 && el !== document.documentElement) {
+      if (el.id && /^[A-Za-z][\w-]*$/.test(el.id)) { parts.unshift('#' + el.id); break; }
+      var tag = el.tagName.toLowerCase(), i = 1, sib = el;
+      while ((sib = sib.previousElementSibling)) if (sib.tagName === el.tagName) i++;
+      parts.unshift(tag + ':nth-of-type(' + i + ')');
+      el = el.parentElement;
+    }
+    return parts.join(' > ');
+  }
+
+  function snapshot(el, depth, maxDepth) {
+    var r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    var n = { tag: el.tagName.toLowerCase() };
+    if (el.id) n.id = el.id;
+    if (typeof el.className === 'string' && el.className.trim()) n.classes = el.className.trim().split(/\s+/);
+    var text = '';
+    for (var c = el.firstChild; c; c = c.nextSibling) if (c.nodeType === 3) text += c.nodeValue;
+    text = text.replace(/\s+/g, ' ').trim();
+    if (!text && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) text = el.value || '';
+    if (text) n.text = text.slice(0, 80);
+    var attrs = null;
+    for (var a = 0; a < ATTRS.length; a++) {
+      if (el.hasAttribute(ATTRS[a])) (attrs = attrs || {})[ATTRS[a]] = el.getAttribute(ATTRS[a]).slice(0, 200);
+    }
+    if (attrs) n.attrs = attrs;
+    n.rect = { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+    n.visible = cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0' && r.width > 0 && r.height > 0;
+    if (INTERACTIVE.test(el.tagName) || el.hasAttribute('onclick') || el.getAttribute('role') === 'button') n.selector = selectorOf(el);
+    var kids = [];
+    for (var k = el.firstElementChild; k; k = k.nextElementSibling) if (!SKIP[k.tagName]) kids.push(k);
+    if (kids.length && el.tagName !== 'svg') {
+      if (depth + 1 >= maxDepth) n.childCount = kids.length;
+      else n.children = kids.map(function (k) { return snapshot(k, depth + 1, maxDepth); });
+    }
+    return n;
+  }
+
   function later(fn) { setTimeout(function () { try { fn(); } catch (e) { /* ignora */ } }, 50); }
 
   var commands = {
@@ -216,6 +272,80 @@
         try { fn = new Function(code); } catch (e2) { throw blocked(e2) ? cspError : e2; } // bloco com return
       }
       return Promise.resolve(fn.call(window)).then(function (v) { return serialize(v, 0, []); });
+    },
+
+    dom_snapshot: function (p) {
+      var root = document.querySelector(p.selector || 'body');
+      if (!root) throw new Error('nenhum elemento para o seletor ' + (p.selector || 'body'));
+      var depth = Math.max(1, Math.min(Number(p.maxDepth) || 6, 20));
+      for (; depth >= 1; depth--) {
+        var tree = snapshot(root, 0, depth);
+        var s = JSON.stringify(tree);
+        if (s.length <= MAX_RESULT - 2048) {
+          return { selector: p.selector || 'body', maxDepth: depth, truncated: depth < (Number(p.maxDepth) || 6), tree: tree,
+            viewport: { width: innerWidth, height: innerHeight, scrollX: Math.round(scrollX), scrollY: Math.round(scrollY) } };
+        }
+      }
+      throw new Error('snapshot maior que 64 KB mesmo com profundidade 1; use um seletor mais específico');
+    },
+
+    get_computed: function (p) {
+      var el = find(p.selector);
+      var props = p.properties && p.properties.length ? p.properties : ['display', 'visibility', 'opacity', 'position',
+        'width', 'height', 'margin', 'padding', 'box-sizing', 'overflow', 'z-index', 'font-size', 'line-height', 'color', 'background-color'];
+      var cs = getComputedStyle(el), styles = {};
+      for (var i = 0; i < props.length; i++) styles[props[i]] = cs.getPropertyValue(props[i]);
+      var r = el.getBoundingClientRect();
+      return {
+        selector: p.selector, element: describeNode(el), styles: styles,
+        rect: { x: r.x, y: r.y, width: r.width, height: r.height, top: r.top, right: r.right, bottom: r.bottom, left: r.left },
+        viewport: { width: innerWidth, height: innerHeight }
+      };
+    },
+
+    // Eventos sintéticos: não reproduzem gestos reais, teclado virtual nem prompts de permissão.
+    interact: function (p) {
+      var action = p.action;
+      if (action === 'scroll' && (!p.selector || p.selector === 'window')) {
+        window.scrollBy(0, Number(p.text) || innerHeight);
+        return { scrollY: Math.round(scrollY) };
+      }
+      var el = find(p.selector);
+      if (action === 'scroll') {
+        el.scrollIntoView({ block: 'center' });
+        return { element: describeNode(el), rect: rectOf(el) };
+      }
+      if (action === 'click') {
+        el.scrollIntoView({ block: 'center' });
+        if (el.focus) el.focus();
+        var opts = { bubbles: true, cancelable: true, view: window };
+        ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach(function (t) {
+          var E = t.indexOf('pointer') === 0 && window.PointerEvent ? PointerEvent : MouseEvent;
+          el.dispatchEvent(new E(t, opts));
+        });
+        el.click();
+        return { clicked: describeNode(el) };
+      }
+      if (action === 'type') {
+        var text = String(p.text == null ? '' : p.text);
+        if (!el.isContentEditable && !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) {
+          throw new Error('elemento não editável: ' + describeNode(el));
+        }
+        if (el.focus) el.focus();
+        if (el.isContentEditable) {
+          el.textContent = text;
+        } else {
+          // Setter nativo para frameworks que controlam o value (React).
+          var proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype :
+            el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+          var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+          if (desc && desc.set) desc.set.call(el, text); else el.value = text;
+        }
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return { element: describeNode(el), value: el.isContentEditable ? el.textContent : el.value };
+      }
+      throw new Error('action inválida: use click, type ou scroll');
     },
 
     navigate: function (p) {

@@ -264,3 +264,71 @@ type devicesOutT struct {
 		IsSecureContext bool   `json:"isSecureContext"`
 	} `json:"devices"`
 }
+
+// respondCommands faz o aparelho falso responder aos comandos com o JSON de value devolvido por fn.
+func respondCommands(c *websocket.Conn, fn func(name string) string) {
+	go func() {
+		for {
+			_, data, err := c.Read(context.Background())
+			if err != nil {
+				return
+			}
+			var m struct{ Type, ID, Name string }
+			json.Unmarshal(data, &m)
+			if m.Type == "command" {
+				msg := fmt.Sprintf(`{"type":"command_result","id":%q,"ok":true,"value":%s}`, m.ID, fn(m.Name))
+				c.Write(context.Background(), websocket.MessageText, []byte(msg))
+			}
+		}
+	}()
+}
+
+func TestMCPCommandTools(t *testing.T) {
+	h := newHarness(t, startOpts{})
+	dev := h.fakeDevice("d_iphone")
+	send(t, dev, iphoneHello)
+	respondCommands(dev, func(name string) string {
+		switch name {
+		case "dom_snapshot":
+			return `{"tree":{"tag":"body","children":[{"tag":"button","text":"erro","selector":"#throw"}]}}`
+		case "get_computed":
+			return `{"styles":{"display":"block"}}`
+		}
+		return `{"clicked":"<button#throw>"}`
+	})
+	for i := 0; i < 100; i++ {
+		var devs devicesOutT
+		if h.call("list_devices", nil, &devs); len(devs.Devices) == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	var snap struct {
+		Value struct {
+			Tree struct {
+				Children []struct{ Selector string } `json:"children"`
+			} `json:"tree"`
+		} `json:"value"`
+	}
+	if res := h.call("get_dom_snapshot", nil, &snap); res.IsError || snap.Value.Tree.Children[0].Selector != "#throw" {
+		t.Fatalf("get_dom_snapshot: %q %+v", errText(res), snap)
+	}
+	var click struct {
+		OK    bool           `json:"ok"`
+		Value map[string]any `json:"value"`
+	}
+	if res := h.call("interact", map[string]any{"action": "click", "selector": "#throw"}, &click); res.IsError || !click.OK {
+		t.Fatalf("interact: %q", errText(res))
+	}
+	if res := h.call("get_computed_styles", map[string]any{"selector": "#throw"}, nil); res.IsError {
+		t.Fatalf("get_computed_styles: %q", errText(res))
+	}
+	if res := h.call("interact", map[string]any{"action": "swipe", "selector": "#x"}, nil); !res.IsError {
+		t.Fatal("action inválida aceita")
+	}
+	// Sessão sem allowEval: eval_on_device explica como habilitar.
+	if res := h.call("eval_on_device", map[string]any{"code": "1"}, nil); !res.IsError || !strings.Contains(errText(res), "allow-eval") {
+		t.Fatalf("eval sem opt-in: %q", errText(res))
+	}
+}
