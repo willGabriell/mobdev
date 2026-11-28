@@ -174,18 +174,19 @@ func (s *Server) readTools(srv *sdk.Server) {
 		}
 		limit = min(limit, maxLimit)
 		q := store.Query{Since: in.Since, Limit: limit, Levels: in.Levels, Types: in.Types, DeviceID: in.DeviceID, Contains: in.Contains}
-		page, err := c.Events(ctx, q)
-		if err != nil {
-			return nil, nil, err
-		}
+		// Status antes de Events: lastSeq nunca passa do que a leitura viu.
 		st, err := c.Status(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		out := &logsOut{Events: compactAll(page.Events, maxStackLogs), NextCursor: page.NextCursor, HasMore: page.NextCursor < st.LastSeq}
+		page, err := c.Events(ctx, q)
+		if err != nil {
+			return nil, nil, err
+		}
+		out := &logsOut{Events: compactAll(page.Events, maxStackLogs), NextCursor: page.NextCursor, HasMore: len(page.Events) == limit || page.NextCursor < st.LastSeq}
 		unfiltered := len(in.Levels) == 0 && len(in.Types) == 0 && in.DeviceID == "" && in.Contains == ""
 		if out.HasMore && unfiltered {
-			out.Omitted = st.LastSeq - page.NextCursor
+			out.Omitted = max(st.LastSeq-page.NextCursor, 0)
 			out.Note = "há mais eventos: chame de novo com since = nextCursor ou use filtros (levels, types, contains)"
 		} else if out.HasMore {
 			out.Note = "pode haver mais eventos: chame de novo com since = nextCursor"
