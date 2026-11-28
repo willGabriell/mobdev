@@ -136,3 +136,8 @@ func (c *Client) Wait(ctx context.Context, q store.Query, timeout time.Duration)
 	err := c.do(ctx, http.MethodGet, "/events/wait", v, nil, &p)
 	return p, err
 }
+
+// Shutdown chama POST /shutdown.
+func (c *Client) Shutdown(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/shutdown", nil, nil, nil)
+}

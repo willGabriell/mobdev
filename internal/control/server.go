@@ -40,6 +40,8 @@ type Server struct {
 	Store     *store.Store
 	Hub       *hub.Hub
 	StartedAt time.Time
+	// Shutdown (opcional) encerra o daemon; chamado por POST /shutdown.
+	Shutdown func()
 }
 
 // Listen abre um listener em 127.0.0.1 numa porta aleatória. Nunca em outra interface.
@@ -56,6 +58,14 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /events", s.events)
 	mux.HandleFunc("GET /events/wait", s.wait)
+	mux.HandleFunc("POST /shutdown", func(w http.ResponseWriter, r *http.Request) {
+		if s.Shutdown == nil {
+			writeError(w, http.StatusNotImplemented, "shutdown indisponível")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		go s.Shutdown()
+	})
 	return s.auth(mux)
 }
 

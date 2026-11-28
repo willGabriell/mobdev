@@ -9,6 +9,8 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+
+	"github.com/willGabriell/mobdev/internal/session"
 )
 
 // BuildInfo é preenchido pelo main com os valores do -ldflags.
@@ -70,17 +72,19 @@ func (a *app) rootCmd() *cobra.Command {
 		Short:         "Depuração de apps web em celulares reais",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		// Sessões cujo daemon morreu são encerradas antes de qualquer comando.
+		PersistentPreRun: func(*cobra.Command, []string) { session.Cleanup() },
 	}
 	root.PersistentFlags().BoolVar(&a.json, "json", false, "saída em JSON")
 
-	for _, name := range []string{"stop", "status", "logs", "devices", "eval", "reload", "mcp"} {
+	for _, name := range []string{"logs", "devices", "eval", "reload", "mcp"} {
 		root.AddCommand(&cobra.Command{
 			Use:   name,
 			Short: name + " (não implementado)",
 			RunE:  func(*cobra.Command, []string) error { return errNotImplemented },
 		})
 	}
-	root.AddCommand(a.startCmd(), a.versionCmd(), a.devServeCmd())
+	root.AddCommand(a.startCmd(), a.stopCmd(), a.statusCmd(), a.versionCmd(), a.devServeCmd())
 	return root
 }
 
