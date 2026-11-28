@@ -4,6 +4,7 @@ package proxy
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,8 @@ import (
 type Options struct {
 	// DeviceKey vai na query da tag injetada e autentica o WebSocket dos aparelhos.
 	DeviceKey string
+	// KeepCSP desliga o ajuste do Content-Security-Policy.
+	KeepCSP bool
 }
 
 var (
@@ -38,10 +41,54 @@ func New(target *url.URL, opts Options) http.Handler {
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			rewriteLocation(resp, target)
 			return modifyHTML(resp, opts)
 		},
 	}
-	return rp
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scheme := "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+		if p := r.Header.Get("X-Forwarded-Proto"); p == "https" || p == "http" {
+			scheme = p
+		}
+		ctx := context.WithValue(r.Context(), originKey{}, origin{scheme: scheme, host: r.Host})
+		rp.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// origin é a origem pública por onde o aparelho acessou (antes de trocarmos o Host).
+type origin struct{ scheme, host string }
+
+type originKey struct{}
+
+func originOf(resp *http.Response) (origin, bool) {
+	o, ok := resp.Request.Context().Value(originKey{}).(origin)
+	return o, ok && o.host != ""
+}
+
+// rewriteLocation troca redirects para localhost:<porta-alvo> pela origem pública.
+func rewriteLocation(resp *http.Response, target *url.URL) {
+	loc := resp.Header.Get("Location")
+	o, ok := originOf(resp)
+	if loc == "" || !ok {
+		return
+	}
+	u, err := url.Parse(loc)
+	if err != nil || u.Host == "" {
+		return
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1", target.Hostname():
+	default:
+		return
+	}
+	if u.Port() != target.Port() {
+		return
+	}
+	u.Scheme, u.Host = o.scheme, o.host
+	resp.Header.Set("Location", u.String())
 }
 
 func isHTML(resp *http.Response) bool {
@@ -72,7 +119,32 @@ func modifyHTML(resp *http.Response, opts Options) error {
 	if err != nil {
 		return err
 	}
-	tag := fmt.Sprintf(`<script src="/__mobdev/agent.js?k=%s"></script>`, url.QueryEscape(opts.DeviceKey))
+	nonce := ""
+	if !opts.KeepCSP {
+		wsOrigin := ""
+		if o, ok := originOf(resp); ok {
+			wsOrigin = "ws://" + o.host
+			if o.scheme == "https" {
+				wsOrigin = "wss://" + o.host
+			}
+		}
+		if vals := resp.Header.Values("Content-Security-Policy"); len(vals) > 0 {
+			out := make([]string, len(vals))
+			for i, v := range vals {
+				var n string
+				out[i], n = rewriteCSP(v, wsOrigin)
+				if nonce == "" {
+					nonce = n
+				}
+			}
+			resp.Header["Content-Security-Policy"] = out
+		}
+	}
+	nonceAttr := ""
+	if nonce != "" {
+		nonceAttr = ` nonce="` + nonce + `"`
+	}
+	tag := fmt.Sprintf(`<script%s src="/__mobdev/agent.js?k=%s"></script>`, nonceAttr, url.QueryEscape(opts.DeviceKey))
 	body = inject(body, tag)
 
 	resp.Body = io.NopCloser(bytes.NewReader(body))

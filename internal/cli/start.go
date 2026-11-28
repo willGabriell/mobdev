@@ -40,6 +40,7 @@ type startOpts struct {
 	tunnel       bool
 	tunnelName   string
 	hostname     string
+	keepCSP      bool
 }
 
 // startResult é a saída do start (texto e --json).
@@ -110,6 +111,7 @@ func (a *app) startCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&o.tunnel, "tunnel", false, "abre um túnel HTTPS com o cloudflared")
 	cmd.Flags().StringVar(&o.tunnelName, "tunnel-name", "", "usa um túnel nomeado já criado (cloudflared tunnel run)")
 	cmd.Flags().StringVar(&o.hostname, "hostname", "", "hostname fixo do túnel nomeado, ex.: dev.seudominio.com")
+	cmd.Flags().BoolVar(&o.keepCSP, "keep-csp", false, "não altera o Content-Security-Policy das páginas")
 	cmd.Flags().BoolVar(&o.daemon, "daemon", false, "uso interno")
 	cmd.Flags().StringVar(&o.sessionID, "session-id", "", "uso interno")
 	_ = cmd.Flags().MarkHidden("daemon")
@@ -128,6 +130,9 @@ func daemonArgs(o startOpts) []string {
 	}
 	if o.tunnelName != "" {
 		args = append(args, "--tunnel-name", o.tunnelName, "--hostname", o.hostname)
+	}
+	if o.keepCSP {
+		args = append(args, "--keep-csp")
 	}
 	return args
 }
@@ -224,7 +229,7 @@ func (a *app) runSession(ctx context.Context, o startOpts) error {
 	target, _ := url.Parse(fmt.Sprintf("http://localhost:%d", o.targetPort))
 	mux := http.NewServeMux()
 	mux.Handle("/__mobdev/", h)
-	mux.Handle("/", proxy.New(target, proxy.Options{DeviceKey: key}))
+	mux.Handle("/", proxy.New(target, proxy.Options{DeviceKey: key, KeepCSP: o.keepCSP}))
 	pln, err := listenProxy(o)
 	if err != nil {
 		return err
