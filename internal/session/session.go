@@ -175,3 +175,25 @@ func FindByPort(port int) *Session {
 	}
 	return nil
 }
+
+// Stop pede ao daemon para encerrar (POST /shutdown), mata o processo se ele não sair
+// e marca a sessão como encerrada.
+func (s *Session) Stop() error {
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/shutdown", s.ControlPort), nil)
+	if err == nil {
+		req.Header.Set("Authorization", "Bearer "+s.ControlToken)
+		if resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req); err == nil {
+			resp.Body.Close()
+			for i := 0; i < 50 && s.Alive(); i++ {
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
+	}
+	if s.Alive() {
+		if err := s.Kill(); err != nil {
+			return fmt.Errorf("não consegui encerrar o processo %d: %w", s.PID, err)
+		}
+	}
+	s.End()
+	return nil
+}

@@ -138,16 +138,21 @@ func daemonArgs(o startOpts) []string {
 }
 
 func (a *app) startBackground(o startOpts) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	o.sessionID = session.NewID()
-	s, err := session.StartBackground(exe, daemonArgs(o), o.sessionID, 45*time.Second)
+	s, err := spawnSession(o)
 	if err != nil {
 		return err
 	}
 	return a.printStart(resultOf(s, false))
+}
+
+// spawnSession re-executa o próprio binário como daemon e espera a sessão ficar pronta.
+func spawnSession(o startOpts) (*session.Session, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	o.sessionID = session.NewID()
+	return session.StartBackground(exe, daemonArgs(o), o.sessionID, 45*time.Second)
 }
 
 func (a *app) printStart(r startResult) error {

@@ -18,9 +18,19 @@ Fluxo: 1) start_session com a porta do dev server e repasse ao usuário a URL pa
 e chame wait_for_events (ou get_logs com since) para ver só o que é novo; 4) get_last_error traz a stack completa com contexto;
 5) corrija o código e repita a verificação a partir do último nextCursor; 6) stop_session ao terminar.`
 
+// StartFunc sobe (ou reaproveita) uma sessão em background para a porta do dev server.
+type StartFunc func(ctx context.Context, req StartRequest) (s *session.Session, reused bool, err error)
+
+// StartRequest são os parâmetros de start_session.
+type StartRequest struct {
+	Port   int
+	Tunnel bool
+}
+
 // Options configura o servidor.
 type Options struct {
 	Version string
+	Start   StartFunc
 }
 
 // Server guarda as dependências das tools.
@@ -38,7 +48,9 @@ func New(opts Options) *sdk.Server {
 	return srv
 }
 
-func (s *Server) register(*sdk.Server) {}
+func (s *Server) register(srv *sdk.Server) {
+	s.sessionTools(srv)
+}
 
 // errNoSession é devolvido pelas tools que precisam de uma sessão ativa.
 var errNoSession = errors.New("nenhuma sessão ativa: chame start_session com a porta do dev server")

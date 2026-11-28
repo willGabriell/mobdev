@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,23 +33,13 @@ func (a *app) stopCmd() *cobra.Command {
 		Short: "Encerra a sessão atual (ou --session <id>)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			s, c, err := connect(id)
+			s, _, err := connect(id)
 			if err != nil {
 				return err
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
-			defer cancel()
-			if err := c.Shutdown(ctx); err == nil {
-				for i := 0; i < 50 && s.Alive(); i++ {
-					time.Sleep(100 * time.Millisecond)
-				}
+			if err := s.Stop(); err != nil {
+				return err
 			}
-			if s.Alive() {
-				if err := s.Kill(); err != nil {
-					return fmt.Errorf("não consegui encerrar o processo %d: %w", s.PID, err)
-				}
-			}
-			s.End()
 			if a.json {
 				return json.NewEncoder(a.stdout).Encode(map[string]any{"stopped": s.ID})
 			}
